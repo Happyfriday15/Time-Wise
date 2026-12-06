@@ -38,7 +38,7 @@ module.exports = async function handler(request, response) {
           model: process.env.AI_MODEL || "gpt-5.6-luna",
           messages: [
             { role: "system", content: systemInstructions },
-            { role: "user", content: `The user completed this screen-time checklist: ${JSON.stringify(survey)}. Briefly suggest a sensible limit and one or two alternatives. The user decides; ask for consent and do not change or save anything.` },
+            { role: "user", content: `The user completed this screen-time checklist: ${JSON.stringify(survey)}. Pick a sensible screen-time limit in whole minutes (15 to 240), explain briefly in plain language, and mention one alternative. Reply only as JSON with keys text (short friendly explanation) and suggestedMinutes (number). The user decides; do not change or save anything.` },
           ],
           max_completion_tokens: 220,
         }),
@@ -49,7 +49,14 @@ module.exports = async function handler(request, response) {
         error.status = result.status;
         throw error;
       }
-      return body?.choices?.[0]?.message?.content?.trim() || "I couldn't make a suggestion just yet. You can choose a limit yourself.";
+      const content = body?.choices?.[0]?.message?.content?.trim() || "";
+      let suggestion;
+      try { suggestion = JSON.parse(content); } catch { suggestion = null; }
+      const suggestedMinutes = Number(suggestion?.suggestedMinutes);
+      if (!suggestion || typeof suggestion.text !== "string" || !Number.isInteger(suggestedMinutes) || suggestedMinutes < 15 || suggestedMinutes > 240) {
+        throw new Error("The AI did not return a valid time suggestion. Please try again.");
+      }
+      return { text: suggestion.text, suggestedMinutes };
     });
     return send(response, 200, { answer });
   } catch (error) {
