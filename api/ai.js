@@ -38,7 +38,7 @@ module.exports = async function handler(request, response) {
           model: process.env.AI_MODEL || "gpt-5.6-luna",
           messages: [
             { role: "system", content: systemInstructions },
-            { role: "user", content: `Use these answers to make two distinct personalized daily limits for ${survey.app}: homework=${survey.homeworkHours} hours; expected sleep=${survey.sleepHours} hours; break after=${survey.breakAfterMinutes} minutes; preferred limit=${survey.preferredMinutes ?? "not provided"} minutes. Return two different whole-minute choices, each from 15 to 240, with a short label and reason. Make them meaningfully different (at least 15 minutes apart); don't use a fixed default. Consider homework and sleep: more homework or less sleep should generally mean a smaller recreational-app allowance. A preferred limit is context, not automatic approval. Reply only as JSON: {"text":"brief supportive intro","suggestions":[{"minutes":number,"label":"short reason"},{"minutes":number,"label":"short reason"}]}. The user chooses; do not change or save anything.` },
+            { role: "user", content: `Use these answers to make two personalized daily limits for ${survey.app}: homework=${survey.homeworkHours} hours; expected sleep=${survey.sleepHours} hours; break after=${survey.breakAfterMinutes} minutes; preferred limit=${survey.preferredMinutes ?? "not provided"} minutes. Return exactly two different whole-minute choices from 15 to 240, at least 15 minutes apart. The first must be the LESS time option and the second the MORE time option. Give each a short label/reason referring to the person's answers. Do not use a fixed default. More homework or less sleep should generally lead to lower recreational-app time. If the person gave a preferred limit, treat it as context, not consent or a value to copy automatically. Reply only as JSON: {"text":"brief supportive intro","suggestions":[{"direction":"less","minutes":number,"label":"short reason"},{"direction":"more","minutes":number,"label":"short reason"}]}. The user chooses; do not change or save anything.` },
           ],
           max_completion_tokens: 220,
         }),
@@ -53,7 +53,7 @@ module.exports = async function handler(request, response) {
       let suggestion;
       try { suggestion = JSON.parse(content); } catch { suggestion = null; }
       const suggestions = suggestion?.suggestions;
-      const validSuggestions = Array.isArray(suggestions) && suggestions.length === 2 && suggestions.every((item) => Number.isInteger(item.minutes) && item.minutes >= 15 && item.minutes <= 240 && typeof item.label === "string") && Math.abs(suggestions[0].minutes - suggestions[1].minutes) >= 15;
+      const validSuggestions = Array.isArray(suggestions) && suggestions.length === 2 && suggestions[0].direction === "less" && suggestions[1].direction === "more" && suggestions.every((item) => Number.isInteger(item.minutes) && item.minutes >= 15 && item.minutes <= 240 && typeof item.label === "string") && suggestions[0].minutes < suggestions[1].minutes && suggestions[1].minutes - suggestions[0].minutes >= 15;
       if (!suggestion || typeof suggestion.text !== "string" || !validSuggestions) {
         throw new Error("The AI did not return a valid time suggestion. Please try again.");
       }
