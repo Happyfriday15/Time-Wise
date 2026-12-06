@@ -38,7 +38,7 @@ module.exports = async function handler(request, response) {
           model: process.env.AI_MODEL || "gpt-5.6-luna",
           messages: [
             { role: "system", content: systemInstructions },
-            { role: "user", content: `Use this person's answers to make a genuinely personalized screen-time suggestion for ${survey.app}: homework=${survey.homework}; expected sleep=${survey.sleepHours} hours; break after=${survey.breakAfterMinutes} minutes; their optional preferred limit=${survey.preferredMinutes ?? "not provided"} minutes. Choose a whole number of minutes from 15 to 240. Do not default to 60 or repeat the same number regardless of answers. Weigh homework and sleep, and use their break interval and stated preference as context; when the preference is provided, suggest a thoughtful adjustment rather than automatically copying it. Give one short reason that refers to their answers. Reply only as JSON with keys text (short friendly explanation) and suggestedMinutes (number). The user decides; do not change or save anything.` },
+            { role: "user", content: `Use these answers to make two distinct personalized daily limits for ${survey.app}: homework=${survey.homeworkHours} hours; expected sleep=${survey.sleepHours} hours; break after=${survey.breakAfterMinutes} minutes; preferred limit=${survey.preferredMinutes ?? "not provided"} minutes. Return two different whole-minute choices, each from 15 to 240, with a short label and reason. Make them meaningfully different (at least 15 minutes apart); don't use a fixed default. Consider homework and sleep: more homework or less sleep should generally mean a smaller recreational-app allowance. A preferred limit is context, not automatic approval. Reply only as JSON: {"text":"brief supportive intro","suggestions":[{"minutes":number,"label":"short reason"},{"minutes":number,"label":"short reason"}]}. The user chooses; do not change or save anything.` },
           ],
           max_completion_tokens: 220,
         }),
@@ -52,11 +52,12 @@ module.exports = async function handler(request, response) {
       const content = body?.choices?.[0]?.message?.content?.trim() || "";
       let suggestion;
       try { suggestion = JSON.parse(content); } catch { suggestion = null; }
-      const suggestedMinutes = Number(suggestion?.suggestedMinutes);
-      if (!suggestion || typeof suggestion.text !== "string" || !Number.isInteger(suggestedMinutes) || suggestedMinutes < 15 || suggestedMinutes > 240) {
+      const suggestions = suggestion?.suggestions;
+      const validSuggestions = Array.isArray(suggestions) && suggestions.length === 2 && suggestions.every((item) => Number.isInteger(item.minutes) && item.minutes >= 15 && item.minutes <= 240 && typeof item.label === "string") && Math.abs(suggestions[0].minutes - suggestions[1].minutes) >= 15;
+      if (!suggestion || typeof suggestion.text !== "string" || !validSuggestions) {
         throw new Error("The AI did not return a valid time suggestion. Please try again.");
       }
-      return { text: suggestion.text, suggestedMinutes };
+      return { text: suggestion.text, suggestions };
     });
     return send(response, 200, { answer });
   } catch (error) {
