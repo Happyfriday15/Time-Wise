@@ -15,7 +15,7 @@ The app uses Expo SDK 58 because Expo Go on the phone supports SDK 58. `npx expo
 
 ## What is done
 
-- History: manually log time used for listed apps or type a custom app name, then see daily totals. Data is saved on the phone. Automatic device-wide tracking is not available in this Expo Go MVP.
+- History: manually log minutes by broad category (Gaming, Videos, Social media, Messaging, Browsing, or Other), then see daily totals. Plan limits use the same categories. Data is saved on the phone. Automatic device-wide tracking is not available in this Expo Go MVP.
 - Limit sessions: after setting a limit, start a timer for the selected app and finish the session to save its elapsed time to History. This is an in-app timer; it does not block or track other apps in the background.
 - Personalized limits: answer a daily checklist about school, after-school classes/activities, homework, sleep, and break timing. The AI uses those answers to offer two choices.
 - AI suggestion: the helper sends the checklist and the AI instructions from `BRIEF.md` to the model `gpt-5.6-luna`.
