@@ -38,7 +38,7 @@ module.exports = async function handler(request, response) {
           model: process.env.AI_MODEL || "gpt-5.6-luna",
           messages: [
             { role: "system", content: systemInstructions },
-            { role: "user", content: `The user completed this screen-time checklist: ${JSON.stringify(survey)}. Pick a sensible screen-time limit in whole minutes (15 to 240), explain briefly in plain language, and mention one alternative. Reply only as JSON with keys text (short friendly explanation) and suggestedMinutes (number). The user decides; do not change or save anything.` },
+            { role: "user", content: `Use this person's answers to make a genuinely personalized screen-time suggestion for ${survey.app}: homework=${survey.homework}; expected sleep=${survey.sleepHours} hours; break after=${survey.breakAfterMinutes} minutes; their optional preferred limit=${survey.preferredMinutes ?? "not provided"} minutes. Choose a whole number of minutes from 15 to 240. Do not default to 60 or repeat the same number regardless of answers. Weigh homework and sleep, and use their break interval and stated preference as context; when the preference is provided, suggest a thoughtful adjustment rather than automatically copying it. Give one short reason that refers to their answers. Reply only as JSON with keys text (short friendly explanation) and suggestedMinutes (number). The user decides; do not change or save anything.` },
           ],
           max_completion_tokens: 220,
         }),
