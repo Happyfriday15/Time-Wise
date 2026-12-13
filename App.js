@@ -7,7 +7,7 @@ import { askTimeWise } from "./lib/ai";
 const STORAGE_KEY = "time-wise-data-v1";
 const GENRES = ["Gaming", "Videos", "Social media", "Messaging", "Browsing", "Other"];
 const DEFAULT_DATA = { history: [], limits: {}, survey: null, overLimitNotificationsEnabled: false };
-if (Platform.OS !== "web") Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }) });
+if (Platform.OS !== "web") Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }) });
 function today() { return new Date().toLocaleDateString(); }
 
 export default function App() {
@@ -17,10 +17,23 @@ export default function App() {
   const [overLimitWarning, setOverLimitWarning] = useState(false); const [notificationMessage, setNotificationMessage] = useState(""); const notificationId = useRef(null);
   const [schoolHours, setSchoolHours] = useState(""); const [afterSchoolHours, setAfterSchoolHours] = useState(""); const [homeworkHours, setHomeworkHours] = useState(""); const [sleep, setSleep] = useState(""); const [breaks, setBreaks] = useState("45"); const [selectedApp, setSelectedApp] = useState("");
   const [limitDraft, setLimitDraft] = useState(null);
-  const [aiAnswer, setAiAnswer] = useState(null); const [preferredMinutes, setPreferredMinutes] = useState(""); const [error, setError] = useState(""); const [thinking, setThinking] = useState(false); const [timer, setTimer] = useState(0); const [breakDone, setBreakDone] = useState(false); const [tab, setTab] = useState("plan");
+  const [aiAnswer, setAiAnswer] = useState(null); const [preferredMinutes, setPreferredMinutes] = useState(""); const [error, setError] = useState(""); const [thinking, setThinking] = useState(false); const [timer, setTimer] = useState(0); const [breakEndAt, setBreakEndAt] = useState(0); const [startingBreak, setStartingBreak] = useState(false); const [breakDone, setBreakDone] = useState(false); const [tab, setTab] = useState("plan"); const breakNotificationId = useRef(null); const breakNotificationScheduled = useRef(false);
   useEffect(() => { AsyncStorage.getItem(STORAGE_KEY).then((saved) => { if (saved) setData({ ...DEFAULT_DATA, ...JSON.parse(saved) }); }).catch(() => {}).finally(() => setHistoryLoaded(true)); }, []);
   useEffect(() => { if (historyLoaded) AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {}); }, [data, historyLoaded]);
-  useEffect(() => { if (!timer) return undefined; const id = setInterval(() => setTimer((value) => { if (value <= 1) { setBreakDone(true); return 0; } return value - 1; }), 60000); return () => clearInterval(id); }, [timer]);
+  useEffect(() => {
+    if (!breakEndAt) return undefined;
+    const updateCountdown = () => {
+      const remaining = breakEndAt - Date.now();
+      setTimer(Math.max(0, Math.ceil(remaining / 60000)));
+      if (remaining <= 0) {
+        if (Platform.OS === "web" || !breakNotificationScheduled.current) setBreakDone(true);
+        breakNotificationScheduled.current = false; breakNotificationId.current = null; setBreakEndAt(0);
+      }
+    };
+    updateCountdown();
+    const id = setInterval(updateCountdown, 1000);
+    return () => clearInterval(id);
+  }, [breakEndAt]);
   useEffect(() => { if (!activeSession) return undefined; const id = setInterval(() => setSessionSeconds((seconds) => seconds + 1), 1000); return () => clearInterval(id); }, [activeSession]);
   useEffect(() => { if (activeSession && sessionSeconds > activeSession.limit * 60) setOverLimitWarning(true); }, [activeSession, sessionSeconds]);
   const selectedLimit = data.limits[selectedApp];
@@ -54,6 +67,22 @@ export default function App() {
         notificationId.current = await Notifications.scheduleNotificationAsync({ content: { title: "Time Wise screen-time reminder", body: "Your session has passed the limit you chose. You can finish the session whenever you’re ready." }, trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: secondsLeft } });
       }
     } catch { setNotificationMessage("Could not turn on notifications. You can still see an in-app warning during a session."); }
+  }
+  async function startBreakTimer() {
+    if (timer || startingBreak) return;
+    const durationMinutes = Number(breaks) || 45;
+    setStartingBreak(true);
+    setBreakDone(false); breakNotificationScheduled.current = false; breakNotificationId.current = null;
+    try {
+      if (Platform.OS !== "web") {
+        const permission = await Notifications.requestPermissionsAsync();
+        if (permission.granted) {
+          breakNotificationId.current = await Notifications.scheduleNotificationAsync({ content: { title: "Time Wise break reminder", body: "Your break timer is done. Take a break whenever you’re ready.", sound: false, priority: Notifications.AndroidNotificationPriority.LOW, interruptionLevel: "passive" }, trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: durationMinutes * 60 } });
+          breakNotificationScheduled.current = true;
+        }
+      }
+    } catch { breakNotificationScheduled.current = false; }
+    setTimer(durationMinutes); setBreakEndAt(Date.now() + durationMinutes * 60000); setStartingBreak(false);
   }
   async function startLimit() {
     if (!selectedLimit || activeSession) return;
@@ -90,7 +119,7 @@ export default function App() {
         {!canSaveLimit && <Text style={styles.muted}>Enter a whole number from 5 to 600 minutes to save a limit.</Text>}
         <Button title="Save my limit" onPress={() => saveLimit(limitMinutes)} disabled={!canSaveLimit} />
       </Section>
-      <Section title="4 · Break reminder" subtitle={timer ? `${timer} minutes until your break reminder.` : "Start a gentle in-app break timer."}><Button title={timer ? "Timer running" : `Start ${breaks || 45}-minute break timer`} disabled={!!timer} onPress={() => { setBreakDone(false); setTimer(Number(breaks) || 45); }} /></Section>
+      <Section title="4 · Break reminder" subtitle={timer ? `${timer} minutes until your break reminder.` : "Your phone can place a quiet alert in its notification area while another app is open. The website must stay open. Starting on your phone may ask to allow notifications."}><Button title={startingBreak ? "Setting up reminder…" : timer ? "Timer running" : `Start ${breaks || 45}-minute break timer`} disabled={!!timer || startingBreak} onPress={startBreakTimer} /></Section>
       <Section title="5 · Start and track your limit" subtitle="Starting begins a session timer for your chosen category. It does not block the category or track phone use in the background.">{activeSession ? <><Text style={styles.status}>{activeSession.app}: {Math.floor(sessionSeconds / 60)} min used · {Math.max(0, activeSession.limit - Math.ceil(sessionSeconds / 60))} min left</Text>{overLimitWarning && (Platform.OS !== "web" || data.overLimitNotificationsEnabled) && <Text style={styles.warning}>You’re past the limit you chose. You can finish this session now, or continue if you want.</Text>}<Button title="Finish session and save to History" onPress={finishLimit} /></> : <><Text style={styles.status}>{selectedLimit ? `${usedToday} of ${selectedLimit} minutes logged today for ${selectedApp}.` : "Save a limit first to start a session."}</Text><Button title={`Start ${selectedApp} limit`} onPress={startLimit} disabled={!selectedLimit} /></>}</Section>
       <Section title="6 · Over-limit alerts" subtitle="Get a gentle alert after a session passes the limit you chose."><Row label="Turn on over-limit alerts" value={!!data.overLimitNotificationsEnabled} onChange={toggleOverLimitNotifications} /><Text style={styles.muted}>{Platform.OS === "web" ? "On this website, the warning appears here while the page is open." : "On your phone, Time Wise asks permission before sending a device notification."}</Text>{!!notificationMessage && <Text style={styles.status}>{notificationMessage}</Text>}</Section>
     </>}
