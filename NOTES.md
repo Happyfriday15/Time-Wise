@@ -20,7 +20,7 @@ The app uses Expo SDK 58 because Expo Go on the phone supports SDK 58. `npx expo
 - Personalized limits: answer a daily checklist about school, after-school classes/activities, homework, sleep, and break timing. The AI uses those answers to offer two choices.
 - AI suggestion: the helper sends the checklist and the AI instructions from `BRIEF.md` to the model `gpt-5.6-luna`.
 - Consent and safety: the AI suggests; the user must choose “Use this suggested limit.” The user can change it.
-- Break reminder: start a simple in-app break timer.
+- Break reminder: start an in-app timer; when it reaches zero, a popup says the break is done.
 - Before-limit reminder: the plan shows minutes remaining for the chosen app.
 - Over-limit alerts: the user can opt in to a gentle device notification for a session started in Time Wise. The alert is scheduled when the session starts and canceled if the user finishes early. The website shows an in-page warning while open. It cannot monitor other apps or keep a live timer running after the app is force-closed.
 
