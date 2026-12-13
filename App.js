@@ -1,17 +1,20 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { ActivityIndicator, Pressable, SafeAreaView, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import * as Notifications from "expo-notifications";
 import { askTimeWise } from "./lib/ai";
 
 const STORAGE_KEY = "time-wise-data-v1";
 const GENRES = ["Gaming", "Videos", "Social media", "Messaging", "Browsing", "Other"];
-const DEFAULT_DATA = { history: [], limits: {}, survey: null };
+const DEFAULT_DATA = { history: [], limits: {}, survey: null, overLimitNotificationsEnabled: false };
+if (Platform.OS !== "web") Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }) });
 function today() { return new Date().toLocaleDateString(); }
 
 export default function App() {
   const [data, setData] = useState(DEFAULT_DATA); const [customApp, setCustomApp] = useState(""); const [minutes, setMinutes] = useState("30");
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [activeSession, setActiveSession] = useState(null); const [sessionSeconds, setSessionSeconds] = useState(0);
+  const [overLimitWarning, setOverLimitWarning] = useState(false); const [notificationMessage, setNotificationMessage] = useState(""); const notificationId = useRef(null);
   const [schoolHours, setSchoolHours] = useState(""); const [afterSchoolHours, setAfterSchoolHours] = useState(""); const [homeworkHours, setHomeworkHours] = useState(""); const [sleep, setSleep] = useState(""); const [breaks, setBreaks] = useState("45"); const [selectedApp, setSelectedApp] = useState("");
   const [limitDraft, setLimitDraft] = useState(null);
   const [aiAnswer, setAiAnswer] = useState(null); const [preferredMinutes, setPreferredMinutes] = useState(""); const [error, setError] = useState(""); const [thinking, setThinking] = useState(false); const [timer, setTimer] = useState(0); const [tab, setTab] = useState("plan");
@@ -19,6 +22,7 @@ export default function App() {
   useEffect(() => { if (historyLoaded) AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {}); }, [data, historyLoaded]);
   useEffect(() => { if (!timer) return undefined; const id = setInterval(() => setTimer((value) => Math.max(0, value - 1)), 60000); return () => clearInterval(id); }, [timer]);
   useEffect(() => { if (!activeSession) return undefined; const id = setInterval(() => setSessionSeconds((seconds) => seconds + 1), 1000); return () => clearInterval(id); }, [activeSession]);
+  useEffect(() => { if (activeSession && sessionSeconds > activeSession.limit * 60) setOverLimitWarning(true); }, [activeSession, sessionSeconds]);
   const selectedLimit = data.limits[selectedApp];
   const limitInput = limitDraft ?? String(selectedLimit ?? "");
   const limitMinutes = Number(limitInput);
@@ -33,8 +37,37 @@ export default function App() {
     return Object.entries(groups).sort(([a], [b]) => new Date(b) - new Date(a));
   }, [data.history]);
   function logSession() { const amount = Number(minutes); const loggedApp = customApp.trim(); if (!loggedApp || !Number.isFinite(amount) || amount < 1) return; setData((old) => ({ ...old, history: [{ id: Date.now(), app: loggedApp, minutes: amount, date: today() }, ...old.history] })); setMinutes("30"); setCustomApp(""); }
-  function startLimit() { if (!selectedLimit || activeSession) return; setActiveSession({ app: selectedApp, limit: selectedLimit, startedAt: Date.now() }); setSessionSeconds(0); }
-  function finishLimit() { if (!activeSession) return; const elapsedMinutes = Math.max(1, Math.ceil(sessionSeconds / 60)); setData((old) => ({ ...old, history: [{ id: Date.now(), app: activeSession.app, minutes: elapsedMinutes, date: today() }, ...old.history] })); setActiveSession(null); setSessionSeconds(0); }
+  async function toggleOverLimitNotifications(enabled) {
+    setNotificationMessage("");
+    if (!enabled) {
+      if (notificationId.current && Platform.OS !== "web") Notifications.cancelScheduledNotificationAsync(notificationId.current).catch(() => {});
+      notificationId.current = null; setData((old) => ({ ...old, overLimitNotificationsEnabled: false })); return;
+    }
+    if (Platform.OS === "web") { setData((old) => ({ ...old, overLimitNotificationsEnabled: true })); setNotificationMessage("On the website, the warning appears in Time Wise while the page is open."); return; }
+    try {
+      const permission = await Notifications.requestPermissionsAsync();
+      if (!permission.granted) { setNotificationMessage("Notifications were not allowed. You can enable them in your device settings."); return; }
+      setData((old) => ({ ...old, overLimitNotificationsEnabled: true }));
+      setNotificationMessage("Over-limit notifications are on for sessions started in Time Wise.");
+      if (activeSession) {
+        const secondsLeft = Math.max(1, activeSession.limit * 60 + 1 - sessionSeconds);
+        notificationId.current = await Notifications.scheduleNotificationAsync({ content: { title: "Time Wise screen-time reminder", body: "Your session has passed the limit you chose. You can finish the session whenever you’re ready." }, trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: secondsLeft } });
+      }
+    } catch { setNotificationMessage("Could not turn on notifications. You can still see an in-app warning during a session."); }
+  }
+  async function startLimit() {
+    if (!selectedLimit || activeSession) return;
+    setActiveSession({ app: selectedApp, limit: selectedLimit, startedAt: Date.now() }); setSessionSeconds(0); setOverLimitWarning(false); notificationId.current = null;
+    if (data.overLimitNotificationsEnabled && Platform.OS !== "web") {
+      try { notificationId.current = await Notifications.scheduleNotificationAsync({ content: { title: "Time Wise screen-time reminder", body: "Your session has passed the limit you chose. You can finish the session whenever you’re ready." }, trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: selectedLimit * 60 + 1 } }); } catch { setNotificationMessage("The device could not schedule an alert, but Time Wise will show an in-app warning while open."); }
+    }
+  }
+  function finishLimit() {
+    if (!activeSession) return;
+    const elapsedMinutes = Math.max(1, Math.ceil(sessionSeconds / 60));
+    if (notificationId.current && Platform.OS !== "web") Notifications.cancelScheduledNotificationAsync(notificationId.current).catch(() => {});
+    notificationId.current = null; setData((old) => ({ ...old, history: [{ id: Date.now(), app: activeSession.app, minutes: elapsedMinutes, date: today() }, ...old.history] })); setActiveSession(null); setSessionSeconds(0); setOverLimitWarning(false);
+  }
   function selectPlanApp(app) {
     setSelectedApp(app);
     setLimitDraft(null);
@@ -58,7 +91,8 @@ export default function App() {
         <Button title="Save my limit" onPress={() => saveLimit(limitMinutes)} disabled={!canSaveLimit} />
       </Section>
       <Section title="4 · Break reminder" subtitle={timer ? `${timer} minutes until your break reminder.` : "Start a gentle in-app break timer."}><Button title={timer ? "Timer running" : `Start ${breaks || 45}-minute break timer`} disabled={!!timer} onPress={() => setTimer(Number(breaks) || 45)} /></Section>
-      <Section title="5 · Start and track your limit" subtitle="Starting begins a session timer for your chosen app. It does not block the app or track it in the background.">{activeSession ? <><Text style={styles.status}>{activeSession.app}: {Math.floor(sessionSeconds / 60)} min used · {Math.max(0, activeSession.limit - Math.ceil(sessionSeconds / 60))} min left</Text><Button title="Finish session and save to History" onPress={finishLimit} /></> : <><Text style={styles.status}>{selectedLimit ? `${usedToday} of ${selectedLimit} minutes logged today for ${selectedApp}.` : "Save a limit first to start a session."}</Text><Button title={`Start ${selectedApp} limit`} onPress={startLimit} disabled={!selectedLimit} /></>}</Section>
+      <Section title="5 · Start and track your limit" subtitle="Starting begins a session timer for your chosen category. It does not block the category or track phone use in the background.">{activeSession ? <><Text style={styles.status}>{activeSession.app}: {Math.floor(sessionSeconds / 60)} min used · {Math.max(0, activeSession.limit - Math.ceil(sessionSeconds / 60))} min left</Text>{overLimitWarning && (Platform.OS !== "web" || data.overLimitNotificationsEnabled) && <Text style={styles.warning}>You’re past the limit you chose. You can finish this session now, or continue if you want.</Text>}<Button title="Finish session and save to History" onPress={finishLimit} /></> : <><Text style={styles.status}>{selectedLimit ? `${usedToday} of ${selectedLimit} minutes logged today for ${selectedApp}.` : "Save a limit first to start a session."}</Text><Button title={`Start ${selectedApp} limit`} onPress={startLimit} disabled={!selectedLimit} /></>}</Section>
+      <Section title="6 · Over-limit alerts" subtitle="Get a gentle alert after a session passes the limit you chose."><Row label="Turn on over-limit alerts" value={!!data.overLimitNotificationsEnabled} onChange={toggleOverLimitNotifications} /><Text style={styles.muted}>{Platform.OS === "web" ? "On this website, the warning appears here while the page is open." : "On your phone, Time Wise asks permission before sending a device notification."}</Text>{!!notificationMessage && <Text style={styles.status}>{notificationMessage}</Text>}</Section>
     </>}
     <Text style={styles.footer}>Time Wise gives suggestions. You stay in control.</Text>
   </ScrollView></SafeAreaView>;
@@ -67,4 +101,4 @@ function AppChips({ value, onChange }) { return <View style={styles.chips}>{GENR
 function Section({ title, subtitle, children }) { return <View style={styles.card}><Text style={styles.sectionTitle}>{title}</Text>{subtitle && <Text style={styles.sectionSubtitle}>{subtitle}</Text>}{children}</View>; }
 function Button({ title, onPress, disabled }) { return <Pressable onPress={onPress} disabled={disabled} style={({ pressed }) => [styles.button, (pressed || disabled) && styles.buttonDim]}><Text style={styles.buttonText}>{title}</Text></Pressable>; }
 function Row({ label, value, onChange }) { return <View style={styles.row}><Text style={styles.rowText}>{label}</Text><Switch value={value} onValueChange={onChange} trackColor={{ false: "#d9d4cc", true: "#c9846b" }} thumbColor="#fff" /></View>; }
-const styles = StyleSheet.create({ safe: { flex: 1, backgroundColor: "#f7f4ef" }, content: { padding: 24, paddingTop: 42, paddingBottom: 40 }, eyebrow: { color: "#b35d45", fontSize: 12, fontWeight: "800", letterSpacing: 2 }, title: { color: "#282622", fontSize: 34, lineHeight: 39, fontWeight: "700", marginTop: 14 }, subtitle: { color: "#716b64", fontSize: 16, lineHeight: 23, marginTop: 10 }, tabs: { flexDirection: "row", marginTop: 24, gap: 8 }, tab: { borderRadius: 20, paddingHorizontal: 18, paddingVertical: 10, backgroundColor: "#ebe6df" }, activeTab: { backgroundColor: "#282622" }, tabText: { color: "#716b64", fontWeight: "700" }, activeTabText: { color: "#fff" }, card: { backgroundColor: "#fff", borderRadius: 20, padding: 19, marginTop: 18, shadowColor: "#544b42", shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 }, sectionTitle: { color: "#302d29", fontSize: 18, fontWeight: "800" }, sectionSubtitle: { color: "#817a72", fontSize: 14, lineHeight: 20, marginTop: 6, marginBottom: 16 }, chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12, marginBottom: 14 }, chip: { backgroundColor: "#f2eee8", borderRadius: 15, paddingHorizontal: 12, paddingVertical: 9 }, chipSelected: { backgroundColor: "#f1d3c8" }, chipText: { color: "#51483f", fontSize: 13, fontWeight: "700" }, label: { color: "#817a72", fontSize: 12, fontWeight: "700", marginBottom: 7, marginTop: 8 }, input: { backgroundColor: "#f5f1ec", borderRadius: 11, color: "#302d29", fontSize: 16, minHeight: 46, paddingHorizontal: 13, marginBottom: 12 }, button: { alignItems: "center", backgroundColor: "#b35d45", borderRadius: 12, minHeight: 48, justifyContent: "center", marginTop: 4, paddingHorizontal: 12 }, buttonDim: { opacity: 0.55 }, buttonText: { color: "#fff", fontSize: 15, fontWeight: "800" }, status: { color: "#655e56", fontSize: 14, lineHeight: 20, marginTop: 9 }, row: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", paddingVertical: 6 }, rowText: { color: "#4b453f", fontSize: 15, flex: 1, paddingRight: 12 }, historyDay: { borderTopWidth: 1, borderTopColor: "#eee9e2", paddingTop: 12, marginTop: 10 }, historyDate: { color: "#817a72", fontSize: 12, fontWeight: "800", marginBottom: 7 }, historyRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 5 }, historyApp: { color: "#39352f", fontSize: 15 }, historyMinutes: { color: "#655e56", fontSize: 14, fontWeight: "700" }, answer: { backgroundColor: "#e7efe5", borderRadius: 15, padding: 15, marginTop: 16 }, answerLabel: { color: "#557053", fontSize: 11, fontWeight: "800", letterSpacing: 1.2, marginBottom: 8 }, answerText: { color: "#30412e", fontSize: 15, lineHeight: 22, marginBottom: 10 }, error: { color: "#a63f3f", fontSize: 14, lineHeight: 20, marginTop: 14 }, muted: { color: "#655e56", fontSize: 14, lineHeight: 26, marginTop: 13 }, footer: { color: "#938b82", fontSize: 12, textAlign: "center", marginTop: 24 } });
+const styles = StyleSheet.create({ safe: { flex: 1, backgroundColor: "#f7f4ef" }, content: { padding: 24, paddingTop: 42, paddingBottom: 40 }, eyebrow: { color: "#b35d45", fontSize: 12, fontWeight: "800", letterSpacing: 2 }, title: { color: "#282622", fontSize: 34, lineHeight: 39, fontWeight: "700", marginTop: 14 }, subtitle: { color: "#716b64", fontSize: 16, lineHeight: 23, marginTop: 10 }, tabs: { flexDirection: "row", marginTop: 24, gap: 8 }, tab: { borderRadius: 20, paddingHorizontal: 18, paddingVertical: 10, backgroundColor: "#ebe6df" }, activeTab: { backgroundColor: "#282622" }, tabText: { color: "#716b64", fontWeight: "700" }, activeTabText: { color: "#fff" }, card: { backgroundColor: "#fff", borderRadius: 20, padding: 19, marginTop: 18, shadowColor: "#544b42", shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 }, sectionTitle: { color: "#302d29", fontSize: 18, fontWeight: "800" }, sectionSubtitle: { color: "#817a72", fontSize: 14, lineHeight: 20, marginTop: 6, marginBottom: 16 }, chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12, marginBottom: 14 }, chip: { backgroundColor: "#f2eee8", borderRadius: 15, paddingHorizontal: 12, paddingVertical: 9 }, chipSelected: { backgroundColor: "#f1d3c8" }, chipText: { color: "#51483f", fontSize: 13, fontWeight: "700" }, label: { color: "#817a72", fontSize: 12, fontWeight: "700", marginBottom: 7, marginTop: 8 }, input: { backgroundColor: "#f5f1ec", borderRadius: 11, color: "#302d29", fontSize: 16, minHeight: 46, paddingHorizontal: 13, marginBottom: 12 }, button: { alignItems: "center", backgroundColor: "#b35d45", borderRadius: 12, minHeight: 48, justifyContent: "center", marginTop: 4, paddingHorizontal: 12 }, buttonDim: { opacity: 0.55 }, buttonText: { color: "#fff", fontSize: 15, fontWeight: "800" }, status: { color: "#655e56", fontSize: 14, lineHeight: 20, marginTop: 9 }, warning: { color: "#30412e", backgroundColor: "#e7efe5", borderRadius: 12, padding: 12, fontSize: 15, lineHeight: 22, marginTop: 12 }, row: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", paddingVertical: 6 }, rowText: { color: "#4b453f", fontSize: 15, flex: 1, paddingRight: 12 }, historyDay: { borderTopWidth: 1, borderTopColor: "#eee9e2", paddingTop: 12, marginTop: 10 }, historyDate: { color: "#817a72", fontSize: 12, fontWeight: "800", marginBottom: 7 }, historyRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 5 }, historyApp: { color: "#39352f", fontSize: 15 }, historyMinutes: { color: "#655e56", fontSize: 14, fontWeight: "700" }, answer: { backgroundColor: "#e7efe5", borderRadius: 15, padding: 15, marginTop: 16 }, answerLabel: { color: "#557053", fontSize: 11, fontWeight: "800", letterSpacing: 1.2, marginBottom: 8 }, answerText: { color: "#30412e", fontSize: 15, lineHeight: 22, marginBottom: 10 }, error: { color: "#a63f3f", fontSize: 14, lineHeight: 20, marginTop: 14 }, muted: { color: "#655e56", fontSize: 14, lineHeight: 26, marginTop: 13 }, footer: { color: "#938b82", fontSize: 12, textAlign: "center", marginTop: 24 } });

@@ -11,7 +11,7 @@ The local helper reads the OpenAI key only through `server/getKey.js`. The deplo
 
 ## SDK and checks
 
-The app uses Expo SDK 58 because Expo Go on the phone supports SDK 58. `npx expo install --fix` was run. Web support uses `react-dom`, `react-native-web`, and `@expo/metro-runtime`. The Vercel build command is `npx expo export -p web`, and that export succeeds locally. `npx expo-doctor` passes after the app name was corrected.
+The app uses Expo SDK 58 because Expo Go on the phone supports SDK 58. `npx expo install --fix` was run. Web support uses `react-dom`, `react-native-web`, and `@expo/metro-runtime`. Device alerts use the SDK 58 compatible `expo-notifications` package. The Vercel build command is `npx expo export -p web`, and that export succeeds locally. `npx expo-doctor` passed previously after the app name was corrected.
 
 ## What is done
 
@@ -22,8 +22,9 @@ The app uses Expo SDK 58 because Expo Go on the phone supports SDK 58. `npx expo
 - Consent and safety: the AI suggests; the user must choose “Use this suggested limit.” The user can change it.
 - Break reminder: start a simple in-app break timer.
 - Before-limit reminder: the plan shows minutes remaining for the chosen app.
+- Over-limit alerts: the user can opt in to a gentle device notification for a session started in Time Wise. The alert is scheduled when the session starts and canceled if the user finishes early. The website shows an in-page warning while open. It cannot monitor other apps or keep a live timer running after the app is force-closed.
 
-The first version uses manual session entries because Expo Go cannot read every phone’s real app-usage history. Notifications, app blocking, goals, and automatic device-wide limits are not included yet.
+The first version uses manual session entries because Expo Go cannot read every phone’s real app-usage history. App blocking, goals, and automatic device-wide limits are not included yet. Expo Doctor could not be rerun for this change because this computer could not reach the npm registry; the web export did complete.
 
 ## Maybe Later
 
@@ -31,7 +32,6 @@ The first version uses manual session entries because Expo Go cannot read every 
 - The user can decide what they plan to do before opening an app.
 - The user can get a pause before they enter a potentially distracting app.
 - The user can answer questions from the AI to reflect on their screen use.
-- The user can receive notifications if they exceed their set screen time limit.
 - The user can choose to have the AI suggest fun activities outside of screen time.
 - The user can receive encouragement messages for staying within their limits.
 - The user can disable certain apps temporarily if they need a break from them.
@@ -41,4 +41,4 @@ After each save point, push it to GitHub.
 
 ## Next
 
-Test the complete flow on the student’s phone, collect feedback, and improve the written entry and short video before the December 2026 deadlines.
+Try the over-limit alert on the phone and website, collect feedback, and improve the written entry and short video before the December 2026 deadlines.
